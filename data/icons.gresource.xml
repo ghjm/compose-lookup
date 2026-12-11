@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/compose_lookup/ComposeLookup/icons">
+    <file alias="256x256/apps/org.compose_lookup.ComposeLookup.png">compose-lookup-256.png</file>
+  </gresource>
+</gresources>

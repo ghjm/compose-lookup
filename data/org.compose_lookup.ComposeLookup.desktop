@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Compose Lookup
+Comment=Find the Compose key sequence for a character
+Exec=compose-lookup
+Icon=org.compose_lookup.ComposeLookup
+Terminal=false
+Categories=Utility;GTK;
+Keywords=Compose;Unicode;Character;Keyboard;
