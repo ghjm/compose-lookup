@@ -12,8 +12,8 @@ app's behavior and installation.
   libxkbcommon 1.6 or newer.
 - The GUI groups rows by exact UTF-8 output. The search matches the
   case-folded, NFC-normalized output, ICU name, short Latin accent names,
-  and Unicode search terms. The detail pane renders keycaps from the
-  stored keysyms. Printable keys show glyphs,
+  and Unicode search terms. The Key sequences column renders keycaps from
+  the stored keysyms, one sequence per line. Printable keys show glyphs,
   with separate labels for dead keys and keypad keys. Names and keycaps
   are formatted for display without changing the dump.
   `--dump` runs before GTK starts and emits one TSV row per sequence with

@@ -1,5 +1,5 @@
 Name:           compose-lookup
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Search and copy characters from your Compose table
 License:        MIT AND Unicode-3.0

@@ -289,8 +289,7 @@ typedef struct {
     GtkSingleSelection *selection;
     GtkColumnView *results;
     GtkCustomFilter *filter;
-    GtkBox *sequences;
-    GtkScrolledWindow *sequence_scroller;
+    GtkLabel *empty;
     char *query;
     gboolean copying;
 } Picker;
@@ -304,15 +303,15 @@ static void picker_free(gpointer data)
     g_free(picker);
 }
 
+static const char search_prompt[] = "Enter a search term to see results";
+
 static gboolean row_matches(gpointer item, gpointer data)
 {
     ComposeRow *row = item;
     Picker *picker = data;
 
-    if (!picker->query)
-        return TRUE;
-
-    return strstr(row->search_text, picker->query) != NULL;
+    return picker->query && *picker->query &&
+           strstr(row->search_text, picker->query) != NULL;
 }
 
 static const char *dead_key_glyph(xkb_keysym_t key)
@@ -372,48 +371,17 @@ static GtkWidget *keycap_new(xkb_keysym_t key)
     return keycap;
 }
 
-static void selection_changed(GtkSingleSelection *selection, GParamSpec *property,
-                              gpointer data)
-{
-    (void)property;
-    Picker *picker = data;
-    ComposeRow *row = gtk_single_selection_get_selected_item(selection);
-
-    GtkWidget *child;
-    while ((child = gtk_widget_get_first_child(GTK_WIDGET(picker->sequences))))
-        gtk_box_remove(picker->sequences, child);
-
-    if (!row) {
-        const char *message = g_list_model_get_n_items(G_LIST_MODEL(selection))
-                              ? "Select a character to see its key sequences"
-                              : "No matching characters";
-        GtkWidget *hint = gtk_label_new(message);
-        gtk_label_set_xalign(GTK_LABEL(hint), 0);
-        gtk_box_append(picker->sequences, hint);
-    } else {
-        for (guint i = 0; i < row->sequences->len; i++) {
-            gsize size;
-            const xkb_keysym_t *keys = g_bytes_get_data(g_ptr_array_index(row->sequences, i),
-                                                         &size);
-            GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-            for (gsize j = 0; j < size / sizeof(*keys); j++)
-                gtk_box_append(GTK_BOX(line), keycap_new(keys[j]));
-            gtk_box_append(picker->sequences, line);
-        }
-    }
-    gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(picker->sequence_scroller), 0);
-}
-
 static void search_changed(GtkEditable *entry, gpointer data)
 {
     Picker *picker = data;
     gtk_single_selection_set_selected(picker->selection, GTK_INVALID_LIST_POSITION);
     g_free(picker->query);
     picker->query = normalize_search_text(gtk_editable_get_text(entry));
+    g_strstrip(picker->query);
+    gtk_label_set_text(picker->empty, *picker->query ? "No matching characters" : search_prompt);
     gtk_filter_changed(GTK_FILTER(picker->filter), GTK_FILTER_CHANGE_DIFFERENT);
     if (g_list_model_get_n_items(G_LIST_MODEL(picker->selection)) > 0)
         gtk_column_view_scroll_to(picker->results, 0, NULL, GTK_LIST_SCROLL_NONE, NULL);
-    selection_changed(picker->selection, NULL, picker);
 }
 
 static void copy_finished(GObject *process, GAsyncResult *result, gpointer data)
@@ -458,7 +426,7 @@ static void search_activated(GtkSearchEntry *entry, gpointer data)
     ComposeRow *row = gtk_single_selection_get_selected_item(picker->selection);
     if (row)
         copy_row(picker, row);
-    else
+    else if (g_list_model_get_n_items(G_LIST_MODEL(picker->selection)) > 0)
         gtk_single_selection_set_selected(picker->selection, 0);
 }
 
@@ -488,8 +456,18 @@ static gboolean window_key_pressed(GtkEventControllerKey *controller, guint keyv
 static void cell_setup(GtkSignalListItemFactory *factory, GtkListItem *item, gpointer data)
 {
     (void)factory;
+    Column column = GPOINTER_TO_INT(data);
+    if (column == SEQUENCE) {
+        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_top(box, 3);
+        gtk_widget_set_margin_bottom(box, 3);
+        gtk_list_item_set_child(item, box);
+        return;
+    }
+
     GtkWidget *label = gtk_label_new(NULL);
-    if (GPOINTER_TO_INT(data) == CHARACTER)
+    if (column == CHARACTER)
         gtk_widget_add_css_class(label, "compose-character");
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
@@ -500,10 +478,44 @@ static void cell_bind(GtkSignalListItemFactory *factory, GtkListItem *item, gpoi
 {
     (void)factory;
     ComposeRow *row = gtk_list_item_get_item(item);
-    const char *text = row->text[GPOINTER_TO_INT(data)];
-    GtkWidget *label = gtk_list_item_get_child(item);
-    gtk_label_set_text(GTK_LABEL(label), text);
-    gtk_widget_set_tooltip_text(label, text);
+    Column column = GPOINTER_TO_INT(data);
+    GtkWidget *cell = gtk_list_item_get_child(item);
+
+    if (column == SEQUENCE) {
+        for (guint i = 0; i < row->sequences->len; i++) {
+            gsize size;
+            const xkb_keysym_t *keys = g_bytes_get_data(g_ptr_array_index(row->sequences, i),
+                                                        &size);
+            GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+            for (gsize j = 0; j < size / sizeof(*keys); j++)
+                gtk_box_append(GTK_BOX(line), keycap_new(keys[j]));
+            gtk_box_append(GTK_BOX(cell), line);
+        }
+        return;
+    }
+
+    gtk_label_set_text(GTK_LABEL(cell), row->text[column]);
+    gtk_widget_set_tooltip_text(cell, row->text[column]);
+}
+
+static void sequence_cell_unbind(GtkSignalListItemFactory *factory, GtkListItem *item,
+                                 gpointer data)
+{
+    (void)factory;
+    (void)data;
+    GtkWidget *cell = gtk_list_item_get_child(item);
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(cell)))
+        gtk_box_remove(GTK_BOX(cell), child);
+}
+
+static void results_changed(GListModel *model, guint position, guint removed, guint added,
+                            GtkWidget *empty)
+{
+    (void)position;
+    (void)removed;
+    (void)added;
+    gtk_widget_set_visible(empty, g_list_model_get_n_items(model) == 0);
 }
 
 static void keyboard_layout_changed(GdkDevice *keyboard, GParamSpec *property,
@@ -519,7 +531,6 @@ static void keyboard_layout_changed(GdkDevice *keyboard, GParamSpec *property,
     GtkFilterListModel *filtered = GTK_FILTER_LIST_MODEL(
         gtk_single_selection_get_model(picker->selection));
     gtk_filter_list_model_set_model(filtered, G_LIST_MODEL(rows));
-    selection_changed(picker->selection, NULL, picker);
 }
 
 static void activate(GtkApplication *app, gpointer data)
@@ -547,7 +558,7 @@ static void activate(GtkApplication *app, gpointer data)
     picker->window = window;
     g_object_set_data_full(G_OBJECT(window), "picker", picker, picker_free);
     gtk_window_set_title(window, "Compose Key Sequences");
-    gtk_window_set_default_size(window, 650, 500);
+    gtk_window_set_default_size(window, 900, 560);
 
     picker->filter = gtk_custom_filter_new(row_matches, picker, NULL);
     GtkFilterListModel *filtered =
@@ -559,20 +570,25 @@ static void activate(GtkApplication *app, gpointer data)
     gtk_single_selection_set_selected(picker->selection, GTK_INVALID_LIST_POSITION);
     GtkWidget *view = gtk_column_view_new(GTK_SELECTION_MODEL(g_object_ref(picker->selection)));
     picker->results = GTK_COLUMN_VIEW(view);
+    gtk_column_view_set_show_row_separators(picker->results, TRUE);
 
-    const Column columns[] = {CHARACTER, DESCRIPTION};
-    const char *const titles[] = {"Char", "Unicode name"};
+    const Column columns[] = {CHARACTER, DESCRIPTION, SEQUENCE};
+    const char *const titles[] = {"Char", "Unicode name", "Key sequences"};
     for (guint i = 0; i < G_N_ELEMENTS(columns); i++) {
         Column column = columns[i];
         GtkListItemFactory *factory = gtk_signal_list_item_factory_new();
         g_signal_connect(factory, "setup", G_CALLBACK(cell_setup), GINT_TO_POINTER(column));
         g_signal_connect(factory, "bind", G_CALLBACK(cell_bind), GINT_TO_POINTER(column));
+        if (column == SEQUENCE)
+            g_signal_connect(factory, "unbind", G_CALLBACK(sequence_cell_unbind), NULL);
 
         GtkColumnViewColumn *view_column = gtk_column_view_column_new(titles[i], factory);
         if (column == CHARACTER)
             gtk_column_view_column_set_fixed_width(view_column, 90);
+        else if (column == DESCRIPTION)
+            gtk_column_view_column_set_fixed_width(view_column, 300);
         gtk_column_view_column_set_resizable(view_column, TRUE);
-        gtk_column_view_column_set_expand(view_column, column == DESCRIPTION);
+        gtk_column_view_column_set_expand(view_column, column == SEQUENCE);
         gtk_column_view_append_column(GTK_COLUMN_VIEW(view), view_column);
         g_object_unref(view_column);
     }
@@ -596,32 +612,20 @@ static void activate(GtkApplication *app, gpointer data)
     gtk_widget_set_vexpand(scroller, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), view);
 
+    GtkWidget *empty = gtk_label_new(search_prompt);
+    picker->empty = GTK_LABEL(empty);
+    gtk_widget_set_halign(empty, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(empty, GTK_ALIGN_CENTER);
+    gtk_widget_set_can_target(empty, FALSE);
+    GtkWidget *results = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(results), scroller);
+    gtk_overlay_add_overlay(GTK_OVERLAY(results), empty);
+    g_signal_connect_object(filtered, "items-changed", G_CALLBACK(results_changed), empty, 0);
+    results_changed(G_LIST_MODEL(filtered), 0, 0, 0, empty);
+
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(content), search);
-    gtk_box_append(GTK_BOX(content), scroller);
-    gtk_box_append(GTK_BOX(content), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-
-    GtkWidget *heading = gtk_label_new("Key sequences");
-    gtk_widget_add_css_class(heading, "heading");
-    gtk_label_set_xalign(GTK_LABEL(heading), 0);
-    gtk_widget_set_margin_top(heading, 8);
-    gtk_widget_set_margin_bottom(heading, 4);
-    gtk_widget_set_margin_start(heading, 12);
-    gtk_box_append(GTK_BOX(content), heading);
-
-    picker->sequences = GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL, 8));
-    gtk_widget_set_margin_top(GTK_WIDGET(picker->sequences), 4);
-    gtk_widget_set_margin_start(GTK_WIDGET(picker->sequences), 12);
-    gtk_widget_set_margin_end(GTK_WIDGET(picker->sequences), 12);
-    gtk_widget_set_margin_bottom(GTK_WIDGET(picker->sequences), 8);
-
-    picker->sequence_scroller = GTK_SCROLLED_WINDOW(gtk_scrolled_window_new());
-    gtk_widget_set_size_request(GTK_WIDGET(picker->sequence_scroller), -1, 150);
-    gtk_scrolled_window_set_child(picker->sequence_scroller, GTK_WIDGET(picker->sequences));
-    gtk_box_append(GTK_BOX(content), GTK_WIDGET(picker->sequence_scroller));
-    g_signal_connect(picker->selection, "notify::selected-item",
-                     G_CALLBACK(selection_changed), picker);
-    selection_changed(picker->selection, NULL, picker);
+    gtk_box_append(GTK_BOX(content), results);
     if (keyboard) {
         g_signal_connect_object(keyboard, "notify::active-layout-index",
                                 G_CALLBACK(keyboard_layout_changed), window, 0);
@@ -632,7 +636,7 @@ static void activate(GtkApplication *app, gpointer data)
     g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
     gtk_css_provider_load_from_string(css,
         ".compose-character { font-size: 1.8em; }"
-        ".compose-keycap { font-size: 1.35em; min-width: 1.4em; padding: 4px 10px;"
+        ".compose-keycap { font-size: 1.2em; min-width: 1.4em; padding: 3px 8px;"
         " border: 1px solid currentColor; border-radius: 5px; }"
         ".compose-key-kind { font-size: 0.68em; }");
     gtk_style_context_add_provider_for_display(gtk_widget_get_display(GTK_WIDGET(window)),
